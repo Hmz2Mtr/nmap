@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nmap Field Guide — Reading Scans Like the Packets Actually Behave</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0e14;
+    --bg-panel:#121723;
+    --bg-panel-alt:#161d2b;
+    --bg-card:#10141e;
+    --border:#232b3b;
+    --border-soft:#1a2130;
+    --text:#e7eaf0;
+    --text-dim:#9aa3b5;
+    --text-faint:#5b6472;
+    --amber:#ff8a3d;
+    --cyan:#4fd1c5;
+    --red:#ff5c68;
+    --grey:#5b6472;
+    --violet:#9d8cf2;
+    --radius:10px;
+    --maxw:1180px;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Inter',sans-serif;
+    font-size:16px;
+    line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2,h3,.mono{font-family:'JetBrains Mono',monospace;}
+  a{color:var(--cyan);}
+  a:focus-visible, button:focus-visible, .toc a:focus-visible{
+    outline:2px solid var(--cyan);
+    outline-offset:3px;
+    border-radius:4px;
+  }
+  p{color:var(--text-dim);}
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace;
+    text-transform:uppercase;
+    letter-spacing:0.14em;
+    font-size:0.72rem;
+    color:var(--text-faint);
+    display:flex;
+    align-items:center;
+    gap:0.5rem;
+  }
+  .eyebrow::before{
+    content:"";
+    width:6px;height:6px;border-radius:50%;
+    background:var(--cyan);
+    box-shadow:0 0 8px var(--cyan);
+  }
+  code, .codeflag{
+    font-family:'JetBrains Mono',monospace;
+    background:var(--bg-panel-alt);
+    border:1px solid var(--border);
+    padding:0.1em 0.4em;
+    border-radius:5px;
+    font-size:0.88em;
+    color:var(--amber);
+    white-space:nowrap;
+  }
+
+  /* ---------- HERO ---------- */
+  .hero{
+    padding:4.5rem 1.5rem 2.5rem;
+    border-bottom:1px solid var(--border);
+    background:
+      radial-gradient(ellipse 900px 500px at 80% -10%, rgba(79,209,197,0.08), transparent),
+      radial-gradient(ellipse 700px 400px at 10% 0%, rgba(255,138,61,0.06), transparent);
+  }
+  .hero-inner{max-width:var(--maxw); margin:0 auto;}
+  .hero h1{
+    font-size:clamp(2rem,4.6vw,3.4rem);
+    line-height:1.12;
+    margin:0.9rem 0 1rem;
+    font-weight:700;
+    letter-spacing:-0.01em;
+  }
+  .hero h1 span{color:var(--cyan);}
+  .hero .lede{
+    max-width:720px;
+    font-size:1.05rem;
+    color:var(--text-dim);
+    margin-bottom:2.4rem;
+  }
+
+  /* sweep visual */
+  .sweep-wrap{
+    border:1px solid var(--border);
+    background:var(--bg-panel);
+    border-radius:var(--radius);
+    padding:1.4rem 1.4rem 1.1rem;
+    margin-bottom:1.6rem;
+  }
+  .sweep-label{
+    display:flex; justify-content:space-between; align-items:center;
+    margin-bottom:0.9rem; flex-wrap:wrap; gap:0.5rem;
+  }
+  .sweep-label .t{font-size:0.78rem; color:var(--text-faint); font-family:'JetBrains Mono',monospace;}
+  .dots-row{
+    display:flex; gap:5px; flex-wrap:wrap;
+    padding:0.6rem 0;
+  }
+  .dot{
+    width:11px;height:11px;border-radius:2px;
+    background:var(--border-soft);
+    transition:background-color .35s ease, box-shadow .35s ease, transform .35s ease;
+    flex:0 0 auto;
+  }
+  .dot.active.open{background:var(--cyan); box-shadow:0 0 9px rgba(79,209,197,.8); transform:translateY(-2px);}
+  .dot.active.closed{background:var(--grey); box-shadow:0 0 6px rgba(91,100,114,.6); transform:translateY(-2px);}
+  .dot.active.filtered{background:var(--amber); box-shadow:0 0 9px rgba(255,138,61,.8); transform:translateY(-2px);}
+  .dot.active.ambiguous{background:var(--red); box-shadow:0 0 9px rgba(255,92,104,.85); transform:translateY(-2px);}
+
+  .legend{display:flex; gap:1.4rem; flex-wrap:wrap; margin-top:0.9rem; padding-top:0.9rem; border-top:1px solid var(--border-soft);}
+  .legend-item{display:flex; align-items:center; gap:0.5rem; font-size:0.8rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace;}
+  .legend-swatch{width:10px;height:10px;border-radius:2px;}
+  .sw-open{background:var(--cyan);}
+  .sw-closed{background:var(--grey);}
+  .sw-filtered{background:var(--amber);}
+  .sw-ambiguous{background:var(--red);}
+
+  .stat-strip{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:1px;
+    background:var(--border);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    overflow:hidden;
+  }
+  .stat{
+    background:var(--bg-panel);
+    padding:1rem 1.1rem;
+  }
+  .stat .num{font-family:'JetBrains Mono',monospace; font-size:1.25rem; color:var(--cyan); font-weight:700;}
+  .stat .desc{font-size:0.78rem; color:var(--text-faint); margin-top:0.3rem; line-height:1.4;}
+  @media (max-width:760px){ .stat-strip{grid-template-columns:repeat(2,1fr);} }
+
+  /* ---------- LAYOUT ---------- */
+  .page-shell{
+    max-width:var(--maxw);
+    margin:0 auto;
+    display:grid;
+    grid-template-columns:230px 1fr;
+    gap:3rem;
+    padding:2.6rem 1.5rem 5rem;
+    align-items:start;
+  }
+  .toc{
+    position:sticky; top:1.5rem;
+    border:1px solid var(--border);
+    background:var(--bg-panel);
+    border-radius:var(--radius);
+    padding:1.1rem 1rem;
+  }
+  .toc .eyebrow{margin-bottom:0.8rem;}
+  .toc ul{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:0.15rem;}
+  .toc a{
+    display:flex; flex-direction:column; gap:0.1rem;
+    text-decoration:none; color:var(--text);
+    padding:0.5rem 0.5rem;
+    border-radius:6px;
+    font-size:0.86rem;
+    border-left:2px solid transparent;
+  }
+  .toc a:hover{background:var(--bg-panel-alt); border-left-color:var(--cyan);}
+  .toc a .tag{font-size:0.68rem; color:var(--text-faint); font-family:'JetBrains Mono',monospace;}
+
+  main{min-width:0;}
+  section{margin-bottom:4rem; scroll-margin-top:1.5rem;}
+  section h2{
+    font-size:clamp(1.35rem,2.6vw,1.8rem);
+    margin:0.4rem 0 0.6rem;
+    font-weight:600;
+  }
+  .section-intro{max-width:760px; margin-bottom:1.8rem;}
+
+  /* ---------- ICMP TABLES ---------- */
+  .table-wrap{overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius); margin:1.2rem 0;}
+  table{border-collapse:collapse; width:100%; min-width:560px; font-size:0.88rem;}
+  thead th{
+    text-align:left; background:var(--bg-panel-alt);
+    color:var(--text-faint); font-family:'JetBrains Mono',monospace;
+    font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em;
+    padding:0.7rem 0.9rem; border-bottom:1px solid var(--border);
+  }
+  tbody td{
+    padding:0.7rem 0.9rem; border-bottom:1px solid var(--border-soft);
+    color:var(--text-dim); vertical-align:top;
+  }
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:hover{background:rgba(255,255,255,0.015);}
+
+  .callout{
+    border:1px solid var(--border);
+    border-left:3px solid var(--cyan);
+    background:var(--bg-panel);
+    border-radius:0 var(--radius) var(--radius) 0;
+    padding:1rem 1.2rem;
+    margin:1.4rem 0;
+    font-size:0.92rem;
+  }
+  .callout.warn{border-left-color:var(--amber);}
+  .callout.danger{border-left-color:var(--red);}
+  .callout strong{color:var(--text);}
+
+  /* ---------- SCAN CARDS ---------- */
+  .scan-grid{display:flex; flex-direction:column; gap:1rem;}
+  .scan-card{
+    border:1px solid var(--border);
+    background:var(--bg-card);
+    border-radius:var(--radius);
+    padding:1.3rem 1.4rem 1.4rem;
+  }
+  .scan-head{
+    display:flex; align-items:baseline; justify-content:space-between;
+    gap:1rem; flex-wrap:wrap; margin-bottom:0.6rem;
+  }
+  .scan-head h3{font-size:1.05rem; margin:0; font-weight:600; display:flex; align-items:center; gap:0.6rem;}
+  .scan-head .flag{color:var(--cyan); font-size:0.95rem;}
+  .scan-desc{font-size:0.92rem; margin:0.4rem 0 0.9rem;}
+  .verdicts{display:flex; flex-wrap:wrap; gap:1rem; margin-bottom:1rem; font-size:0.82rem;}
+  .verdict-item{display:flex; align-items:center; gap:0.4rem; color:var(--text-dim);}
+  .vdot{width:8px; height:8px; border-radius:50%; flex:0 0 auto;}
+  .v-open{background:var(--cyan);}
+  .v-closed{background:var(--grey);}
+  .v-filtered{background:var(--amber);}
+  .v-ambiguous{background:var(--red);}
+
+  .meter{margin:1rem 0 1.1rem;}
+  .meter-labels{display:flex; justify-content:space-between; font-size:0.68rem; color:var(--text-faint); font-family:'JetBrains Mono',monospace; margin-bottom:0.4rem; letter-spacing:0.06em;}
+  .meter-track{position:relative; height:6px; border-radius:4px; background:var(--bg-panel-alt); border:1px solid var(--border);}
+  .meter-fill{position:absolute; top:0; left:0; bottom:0; border-radius:4px; background:linear-gradient(90deg, var(--cyan), var(--amber));}
+  .meter-mark{
+    position:absolute; top:50%; width:13px; height:13px; border-radius:50%;
+    background:var(--bg); border:2px solid var(--text); transform:translate(-50%,-50%);
+  }
+
+  .card-footer{display:flex; align-items:flex-start; gap:0.8rem; flex-wrap:wrap; justify-content:space-between; margin-top:0.6rem; padding-top:0.9rem; border-top:1px solid var(--border-soft);}
+  .chip{
+    font-family:'JetBrains Mono',monospace; font-size:0.68rem; text-transform:uppercase;
+    letter-spacing:0.06em; padding:0.3rem 0.55rem; border-radius:5px; border:1px solid;
+    white-space:nowrap;
+  }
+  .chip-low{color:var(--cyan); border-color:rgba(79,209,197,.4); background:rgba(79,209,197,.08);}
+  .chip-med{color:var(--amber); border-color:rgba(255,138,61,.4); background:rgba(255,138,61,.08);}
+  .chip-high{color:var(--red); border-color:rgba(255,92,104,.4); background:rgba(255,92,104,.08);}
+  .pro-note{font-size:0.86rem; color:var(--text-dim); max-width:560px;}
+  .pro-note b{color:var(--violet); font-family:'JetBrains Mono',monospace; font-weight:600; font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; display:block; margin-bottom:0.2rem;}
+
+  /* ---------- EVASION / FP CARDS ---------- */
+  .def-list{display:flex; flex-direction:column; gap:0.9rem;}
+  .def-item{
+    border:1px solid var(--border); border-radius:var(--radius);
+    background:var(--bg-card); padding:1rem 1.2rem;
+  }
+  .def-item .symptom{font-family:'JetBrains Mono',monospace; font-size:0.88rem; color:var(--red); margin:0 0 0.4rem;}
+  .def-item .symptom::before{content:"✕ "; opacity:0.7;}
+  .def-item .reality{font-size:0.9rem; color:var(--text-dim); margin:0;}
+  .def-item .reality strong{color:var(--cyan); font-weight:600;}
+
+  /* ---------- CHEAT SHEET ---------- */
+  .cmd{
+    background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:1rem 1.2rem; margin-bottom:1rem; font-family:'JetBrains Mono',monospace; font-size:0.85rem;
+    overflow-x:auto;
+  }
+  .cmd .line{white-space:pre; color:var(--text);}
+  .cmd .flagc{color:var(--amber);}
+  .cmd .comment{color:var(--text-faint); display:block; margin-top:0.5rem; white-space:normal; font-family:'Inter',sans-serif; font-size:0.84rem;}
+
+  footer{
+    border-top:1px solid var(--border);
+    padding:2.4rem 1.5rem 3rem;
+    text-align:center;
+  }
+  footer p{font-size:0.82rem; color:var(--text-faint); max-width:560px; margin:0 auto;}
+
+  @media (max-width:960px){
+    .page-shell{grid-template-columns:1fr; padding-top:1.5rem;}
+    .toc{
+      position:sticky; top:0; z-index:10;
+      border-radius:0; border-left:none; border-right:none;
+      overflow-x:auto;
+    }
+    .toc ul{flex-direction:row;}
+    .toc a{white-space:nowrap;}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto;}
+    .dot{transition:none;}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">FIELD NOTES — TCP/IP &amp; ICMP BEHAVIOR</div>
+    <h1>Most Nmap output isn't wrong — it's <span>ambiguous</span>, and the summary table hides that on purpose.</h1>
+    <p class="lede">A port marked <code>open|filtered</code> isn't a finding, it's a shrug. This is a reference for what's actually happening on the wire when Nmap sends a probe — when it reaches for ICMP instead of TCP, why two scan types can never report "open," and which results are worth re-checking before they go in a report.</p>
+
+    <div class="sweep-wrap">
+      <div class="sweep-label">
+        <span class="t">// live verdict sweep — simulated single host, 64 ports</span>
+        <span class="t">port_state.flux()</span>
+      </div>
+      <div class="dots-row" id="dotsRow"></div>
+      <div class="legend">
+        <div class="legend-item"><span class="legend-swatch sw-open"></span>open</div>
+        <div class="legend-item"><span class="legend-swatch sw-closed"></span>closed</div>
+        <div class="legend-item"><span class="legend-swatch sw-filtered"></span>filtered</div>
+        <div class="legend-item"><span class="legend-swatch sw-ambiguous"></span>open|filtered (the dangerous one)</div>
+      </div>
+    </div>
+
+    <div class="stat-strip">
+      <div class="stat"><div class="num">4</div><div class="desc">probes sent by default to a routed (non-LAN) host: ICMP echo, TCP SYN/443, TCP ACK/80, ICMP timestamp</div></div>
+      <div class="stat"><div class="num">~1/sec</div><div class="desc">typical OS rate limit on ICMP error replies — the reason UDP scans look slow and inconsistent</div></div>
+      <div class="stat"><div class="num">0</div><div class="desc">open ports an ACK or Window scan can ever report — they only classify filtered vs. unfiltered</div></div>
+      <div class="stat"><div class="num">3</div><div class="desc">scan types where "open" and "filtered" produce the exact same response and can't be told apart</div></div>
+    </div>
+  </div>
+</header>
+
+<div class="page-shell">
+  <nav class="toc" aria-label="Table of contents">
+    <div class="eyebrow">Contents</div>
+    <ul>
+      <li><a href="#icmp"><span>ICMP &amp; host discovery</span><span class="tag">type 8 / type 13 / ARP</span></a></li>
+      <li><a href="#scans"><span>Scan techniques</span><span class="tag">-sS -sT -sU -sA -sW -sF -sN -sX</span></a></li>
+      <li><a href="#timing"><span>Timing &amp; accuracy</span><span class="tag">T0 – T5</span></a></li>
+      <li><a href="#evasion"><span>Evasion, honestly assessed</span><span class="tag">-D -f -S -g</span></a></li>
+      <li><a href="#falsepos"><span>False positive field guide</span><span class="tag">readme.txt</span></a></li>
+      <li><a href="#cheatsheet"><span>Quick reference</span><span class="tag">$ nmap …</span></a></li>
+    </ul>
+  </nav>
+
+  <main>
+
+    <!-- ICMP SECTION -->
+    <section id="icmp">
+      <div class="eyebrow">01 — Discovery</div>
+      <h2>ICMP &amp; host discovery</h2>
+      <p class="section-intro">Before Nmap probes a single port, it decides whether the host is worth probing at all. "Ping" and "ICMP" get used interchangeably by beginners — Nmap doesn't treat them as the same thing, and which probe it reaches for depends entirely on where the target sits relative to the scanner.</p>
+
+      <h3 style="font-size:1rem; color:var(--text); margin-bottom:0.4rem;">Default behavior, by network position</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Target location</th><th>What Nmap actually sends</th><th>Why</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Same Ethernet / Wi-Fi segment</td>
+              <td>ARP request only — no ICMP, no TCP</td>
+              <td>ARP is resolved by the kernel before any host firewall rule ever sees it, so it can't be silently dropped by iptables/Windows Firewall the way ICMP can. It's also the fastest option since there's no IP-layer round trip.</td>
+            </tr>
+            <tr>
+              <td>Routed / remote, privileged scanner</td>
+              <td>ICMP echo request (type 8) + TCP SYN to 443 + TCP ACK to 80 + ICMP timestamp request (type 13), sent together</td>
+              <td>Any single reply marks the host up. Covers the common case where ICMP is blocked at the edge but 443/80 isn't, or vice versa.</td>
+            </tr>
+            <tr>
+              <td>Routed / remote, unprivileged scanner</td>
+              <td>TCP connect() probes to the same default ports</td>
+              <td>Raw ICMP sockets need elevated privileges. Without them, Nmap can't forge an ICMP packet at all, so it falls back to whatever the OS socket API allows.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:1rem; color:var(--text); margin:1.6rem 0 0.4rem;">Manual discovery probe types (-P*)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Flag</th><th>What it sends</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>-PE</code></td><td>ICMP echo request, type 8</td><td>The classic ping. Also the first thing most perimeter firewalls are configured to drop, which is exactly why relying on it alone reports live hosts as down.</td></tr>
+            <tr><td><code>-PP</code></td><td>ICMP timestamp request, type 13</td><td>Occasionally gets through specifically because an admin locked down echo replies and forgot this one exists.</td></tr>
+            <tr><td><code>-PM</code></td><td>ICMP netmask request, type 17</td><td>Largely dead on modern stacks, which simply don't answer it — but some embedded devices, older routers, and printers still do.</td></tr>
+            <tr><td><code>-PO</code></td><td>IP protocol ping (raw IP packets, varying protocol number)</td><td>Treats any reply — including a protocol-unreachable error — as "host is up." Useful when ICMP, TCP, and UDP are all filtered but the protocol stack still leaks something.</td></tr>
+            <tr><td><code>-PR</code></td><td>ARP request</td><td>Automatic and default on local networks; pure layer 2, never touches ICMP at all.</td></tr>
+            <tr><td><code>-PS / -PA / -PU / -PY</code></td><td>TCP SYN / TCP ACK / UDP / SCTP probes</td><td>Not ICMP themselves — but the thing that confirms the host is often an ICMP unreachable error bouncing back in response.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout warn">
+        <strong>Where this goes wrong in practice:</strong> a host with ICMP blocked but an open web port will look "down" under default discovery to anyone who adds <code>-PE</code> only and drops the rest. The fix isn't <code>-Pn</code> by reflex — it's combining probe types (<code>-PE -PS80,443 -PA80,443</code>) so a block on one protocol doesn't hide a host that's clearly answering on another.
+      </div>
+
+      <h3 style="font-size:1rem; color:var(--text); margin:1.8rem 0 0.4rem;">ICMP shows up again mid-scan, not just during discovery</h3>
+      <p style="font-size:0.93rem; max-width:760px;">Once Nmap moves past "is this host alive" and into actual port scanning, ICMP keeps reappearing as the tiebreaker for the scan types that can't rely on a simple RST.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Scan</th><th>Role ICMP plays</th></tr></thead>
+          <tbody>
+            <tr><td>UDP scan (<code>-sU</code>)</td><td>Closed port → ICMP port unreachable (type 3, code 3). No reply at all → <code>open|filtered</code>, because silence is also what a truly open UDP port produces. Most operating systems rate-limit how many type-3 errors they'll send — commonly around one per second on Linux — so scanning many ports back-to-back makes the host go quiet well before you've actually covered the range. That silence gets misread as "lots of open ports" when it's usually just the rate limiter.</td></tr>
+            <tr><td>ACK scan (<code>-sA</code>) / Window scan (<code>-sW</code>)</td><td>An ICMP unreachable (type 3, code 1, 2, 3, 9, 10, or 13) coming back is what makes Nmap classify the port <code>filtered</code>. An RST means <code>unfiltered</code>. Neither outcome ever means "open" — that state doesn't exist for these two scans.</td></tr>
+            <tr><td>OS detection (<code>-O</code>)</td><td>Part of the fingerprint probe set is a pair of ICMP echo requests sent with deliberately mismatched code values and payloads. How the target's stack normalizes (or fails to normalize) those fields on the way back is one of the signals used to narrow down the OS guess.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:1rem; color:var(--text); margin:1.8rem 0 0.4rem;">ICMP type/code quick reference</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Type</th><th>Name</th><th>Relevant codes</th><th>Where it matters in Nmap</th></tr></thead>
+          <tbody>
+            <tr><td>0</td><td>Echo Reply</td><td>—</td><td>Confirms host up for <code>-PE</code></td></tr>
+            <tr><td>3</td><td>Destination Unreachable</td><td>0 net, 1 host, 2 protocol, 3 port, 9/10 admin-prohibited, 13 communication admin-prohibited</td><td>Code 3 = closed UDP port. Codes 1,2,3,9,10,13 = "filtered" verdict on ACK/Window scans</td></tr>
+            <tr><td>8</td><td>Echo Request</td><td>—</td><td>What <code>-PE</code> sends</td></tr>
+            <tr><td>11</td><td>Time Exceeded</td><td>0 TTL exceeded</td><td>Used by <code>--traceroute</code> and OS-detection TTL probes</td></tr>
+            <tr><td>13 / 14</td><td>Timestamp Request / Reply</td><td>—</td><td>What <code>-PP</code> sends and listens for</td></tr>
+            <tr><td>17 / 18</td><td>Address Mask Request / Reply</td><td>—</td><td>What <code>-PM</code> sends; rarely answered today</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SCAN TECHNIQUES -->
+    <section id="scans">
+      <div class="eyebrow">02 — Technique</div>
+      <h2>Scan techniques, what they actually measure</h2>
+      <p class="section-intro">"Noisy" and "stealthy" below are relative to each other on a modern, reasonably monitored network — not absolute. A SYN scan at <code>-T1</code> against an unmonitored host is quieter than a connect scan at <code>-T4</code> against a SOC with a tuned IDS. Treat the meter as a starting assumption, not a guarantee.</p>
+
+      <div class="scan-grid">
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sS</span> TCP SYN scan</h3></div>
+          <p class="scan-desc">Sends a SYN, waits for the reply, and tears the connection down with an RST before the three-way handshake ever completes. Default scan for anyone with raw-socket privileges.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-open"></span>Open: SYN/ACK received</div>
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: RST received</div>
+            <div class="verdict-item"><span class="vdot v-filtered"></span>Filtered: timeout or ICMP unreachable</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:45%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-low">False positive risk: Low</span>
+            <div class="pro-note"><b>Worth knowing</b>It's still called a "stealth scan" out of habit. Any stateful firewall or IDS watching SYN rate per source IP catches it just as easily as a connect scan — the name describes what it avoids logging on the target's <em>application</em>, not what it hides from the network.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sT</span> TCP Connect scan</h3></div>
+          <p class="scan-desc">Completes the full three-way handshake through the OS socket API. Used automatically when raw sockets aren't available.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-open"></span>Open: connect() succeeds</div>
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: connection refused</div>
+            <div class="verdict-item"><span class="vdot v-filtered"></span>Filtered: timeout</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:60%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-low">False positive risk: Low</span>
+            <div class="pro-note"><b>Worth knowing</b>Network-level signature is nearly identical to SYN scan. The real noise is operational: a completed connection gets logged by the application (web server access logs, syslog, auth daemons) in a way a half-open SYN never does.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sU</span> UDP scan</h3></div>
+          <p class="scan-desc">Sends an empty or protocol-specific payload (Nmap ships known probes for DNS, SNMP, NetBIOS, etc.) and waits.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-open"></span>Open: protocol-specific reply</div>
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: ICMP port unreachable</div>
+            <div class="verdict-item"><span class="vdot v-ambiguous"></span>Open|filtered: silence</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:55%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-high">False positive risk: High</span>
+            <div class="pro-note"><b>Worth knowing</b>The default state for an unanswered UDP port is ambiguous by design — Nmap can't tell "open and ignoring me" from "filtered and dropping me" from "closed, but the ICMP error got rate-limited." Don't report <code>open|filtered</code> as open without a follow-up <code>-sV</code> or manual probe.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sA</span> TCP ACK scan</h3></div>
+          <p class="scan-desc">Sends a bare ACK with no preceding SYN. Designed to map firewall rule behavior, not to find open services.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-closed"></span>Unfiltered: RST received (port reachable, state unknown)</div>
+            <div class="verdict-item"><span class="vdot v-filtered"></span>Filtered: timeout or ICMP unreachable</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:35%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-med">Misread risk: Medium</span>
+            <div class="pro-note"><b>Worth knowing</b>This scan cannot report "open." Ever. If a summary mentions an open port from an ACK scan, someone misread "unfiltered" — that's the single most common beginner mistake people make when copy-pasting Nmap output into a report.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sW</span> TCP Window scan</h3></div>
+          <p class="scan-desc">Identical packets to an ACK scan, but reads the TCP window size field in the RST reply. On some older TCP/IP stacks that field differs between open and closed ports.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-open"></span>Open: RST with non-zero window (stack-dependent)</div>
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: RST with zero window (stack-dependent)</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:35%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-high">False positive risk: High</span>
+            <div class="pro-note"><b>Worth knowing</b>This entire technique relies on a TCP stack quirk that most modern operating systems have normalized away. Against a contemporary Linux or Windows box it's effectively a coin flip — treat any result from it as a hint, not a finding, and confirm with <code>-sS</code>.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sF / -sN / -sX</span> FIN / NULL / Xmas scans</h3></div>
+          <p class="scan-desc">Send packets with unusual flag combinations (FIN only; no flags at all; or FIN+PSH+URG). Exploit RFC 793: a closed port must send RST, an open port should stay silent.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: RST received</div>
+            <div class="verdict-item"><span class="vdot v-ambiguous"></span>Open|filtered: silence — indistinguishable either way</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:70%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-high">False positive risk: High</span>
+            <div class="pro-note"><b>Worth knowing</b>These were named "stealthy" back when stateless packet filters only flagged SYN packets. Today the opposite is often true: a FIN/NULL/Xmas combo is exactly the kind of anomalous flag pattern that off-the-shelf IDS signatures are written to catch. Worse, Windows doesn't follow RFC 793 here and sends RST regardless of port state — so against Windows targets these scans report everything closed, correctly or not.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sM</span> Maimon scan</h3></div>
+          <p class="scan-desc">Sends FIN+ACK, exploiting a quirk specific to older BSD-derived TCP stacks that silently drop the packet on open ports.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-closed"></span>Closed: RST received</div>
+            <div class="verdict-item"><span class="vdot v-ambiguous"></span>Open|filtered: silence</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:65%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-high">False positive risk: High</span>
+            <div class="pro-note"><b>Worth knowing</b>The quirk it relies on is largely extinct on current systems. Run it against a modern Linux or Windows host and expect almost every port to come back ambiguous, regardless of true state — interesting historically, rarely useful for an actual assessment today.</div>
+          </div>
+        </div>
+
+        <div class="scan-card">
+          <div class="scan-head"><h3><span class="flag mono">-sI</span> Idle (zombie) scan</h3></div>
+          <p class="scan-desc">Uses a third-party "zombie" host with a predictable, incrementing IP ID counter to bounce the scan off — your own IP never has to talk to the target directly.</p>
+          <div class="verdicts">
+            <div class="verdict-item"><span class="vdot v-open"></span>Open / closed: inferred from IPID drift on the zombie</div>
+            <div class="verdict-item"><span class="vdot v-filtered"></span>Filtered: zombie's IPID doesn't move</div>
+          </div>
+          <div class="meter">
+            <div class="meter-labels"><span>STEALTHY</span><span>NOISY</span></div>
+            <div class="meter-track"><div class="meter-mark" style="left:6%;"></div></div>
+          </div>
+          <div class="card-footer">
+            <span class="chip chip-high">Usability risk: High</span>
+            <div class="pro-note"><b>Worth knowing</b>When it works, your source IP genuinely never appears in the target's logs — about as stealthy as scanning gets. The catch is finding a zombie at all: most current operating systems randomize IP ID generation specifically to break this technique, so qualifying hosts (old printers, embedded gear, some legacy appliances) are increasingly rare.</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- TIMING -->
+    <section id="timing">
+      <div class="eyebrow">03 — Timing</div>
+      <h2>Timing templates change accuracy, not just speed</h2>
+      <p class="section-intro">The <code>-T0</code> through <code>-T5</code> templates bundle together parallelism, inter-probe delay, and retry counts. The speed trade-off is well known; the accuracy trade-off gets ignored just as often. Fewer retries and shorter timeouts mean a slow or lossy link starts looking like a filtered one.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Template</th><th>Behavior</th><th>Typical use</th><th>Accuracy note</th></tr></thead>
+          <tbody>
+            <tr><td><code>-T0</code> Paranoid</td><td>Fully serial, ~5 minutes between probes</td><td>Extreme IDS evasion; a full scan can take hours or days</td><td>Most accurate per-probe, but the wait itself can exceed session/lease timeouts on the target environment</td></tr>
+            <tr><td><code>-T1</code> Sneaky</td><td>Fully serial, ~15 seconds between probes</td><td>Light evasion against simple threshold-based alerting</td><td>Still reliable; mainly a patience cost</td></tr>
+            <tr><td><code>-T2</code> Polite</td><td>Serial-ish, deliberately slowed to reduce target load</td><td>Scanning fragile or production-sensitive hosts</td><td>Reliable; closest to a "be a good guest" mode</td></tr>
+            <tr><td><code>-T3</code> Normal</td><td>Default. Parallel probing, adaptive round-trip timing</td><td>General-purpose default</td><td>Balanced; this is the baseline everything else is judged against</td></tr>
+            <tr><td><code>-T4</code> Aggressive</td><td>Higher parallelism, shorter timeouts, fewer retries</td><td>Fast, reliable networks — common default for internal pentests</td><td>Starts dropping legitimate slow responders into "filtered" on lossy or high-latency links</td></tr>
+            <tr><td><code>-T5</code> Insane</td><td>Maximum parallelism, minimal timeouts, minimal retries</td><td>Local lab / CTF networks only</td><td>High false-negative risk anywhere outside a fast, low-latency network — easy to mistake a slow open port for a closed one</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn">
+        <strong>Practical read:</strong> a result that flips between "filtered" and "open" across two runs at <code>-T4</code>/<code>-T5</code> is more likely a timing artifact than a flaky service. Re-run at <code>-T3</code> (or raise <code>--max-retries</code>) before treating the inconsistency as meaningful.
+      </div>
+    </section>
+
+    <!-- EVASION -->
+    <section id="evasion">
+      <div class="eyebrow">04 — Evasion</div>
+      <h2>Evasion techniques, honestly assessed</h2>
+      <p class="section-intro">Most of these were genuinely effective against the IDS generation that existed when they were added. Modern detection — flow correlation, anomaly scoring, full session reassembly — has closed a lot of that gap. Worth knowing which ones still pull their weight.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Technique</th><th>Mechanism</th><th>Does it still work?</th></tr></thead>
+          <tbody>
+            <tr><td><code>-D</code> decoys</td><td>Spoofs additional source IPs alongside the real one, so the target sees scans from several addresses at once</td><td>Mostly cosmetic now. A monitored network can usually tell which "source" actually completed a handshake or responded coherently across probes — the decoys don't.</td></tr>
+            <tr><td><code>-S</code> source spoofing</td><td>Forges the source IP entirely (blind, no replies come back to you)</td><td>Works for one-way noise generation, but you can't see the results either — useful mainly as a smokescreen alongside a real scan, not as a standalone technique.</td></tr>
+            <tr><td><code>-f</code> / <code>--mtu</code> fragmentation</td><td>Splits the TCP header across multiple IP fragments</td><td>Stops basic stateless packet filters from matching simple signatures, but any modern firewall or IDS doing fragment reassembly sees the same packet a non-fragmented scan would produce.</td></tr>
+            <tr><td><code>-g</code> / <code>--source-port</code></td><td>Sends probes from a "trusted" port number (53, 88, etc.)</td><td>Still occasionally effective against old, badly configured stateless ACLs that trust traffic by source port alone. Rare in practice now.</td></tr>
+            <tr><td><code>--data-length</code></td><td>Pads packets to a non-default size</td><td>Defeats naive signature matching on exact packet length; doesn't help against behavioral/rate-based detection at all.</td></tr>
+            <tr><td><code>--scan-delay</code> / low <code>-T</code></td><td>Slows the probe rate below common alert thresholds</td><td>Genuinely effective. Rate is the single most reliable signal most detection tooling keys on — slowing down beats almost every packet-shape trick on this list.</td></tr>
+            <tr><td><code>--randomize-hosts</code></td><td>Scans target list out of order</td><td>Helps avoid sequential-sweep signatures across a subnet; doesn't change anything about a single-host scan.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>The honest summary:</strong> packet rate beats packet shape. A plain SYN scan at <code>-T1</code> with default flags slips past more monitoring than a fragmented, decoyed Xmas scan sent at default timing — because rate-based and behavioral detection is now far more common than signature matching on flag combinations.
+      </div>
+    </section>
+
+    <!-- FALSE POSITIVES -->
+    <section id="falsepos">
+      <div class="eyebrow">05 — Field guide</div>
+      <h2>False positive / false negative field guide</h2>
+      <p class="section-intro">Symptom on the left, what's actually going on underneath it on the right. This is the part that tends to separate a careful read from a copy-pasted one.</p>
+      <div class="def-list">
+        <div class="def-item">
+          <p class="symptom">UDP port reported "open|filtered"</p>
+          <p class="reality">Default state for any unanswered UDP probe. <strong>Likely cause:</strong> closed port whose ICMP unreachable reply got rate-limited, not an open service. Confirm with <code>-sV</code> or a protocol-specific manual probe before reporting it as open.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Every port shows "closed" on a FIN/NULL/Xmas scan</p>
+          <p class="reality"><strong>Likely cause:</strong> target is Windows, or another stack that doesn't follow RFC 793 here and sends RST regardless of actual port state. The scan type itself is unreliable against this OS — re-check with <code>-sS</code>.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">ACK scan output includes an "open" port</p>
+          <p class="reality">Not possible from this scan type — it only distinguishes filtered from unfiltered. <strong>Likely cause:</strong> misread of "unfiltered," which means the port is reachable but says nothing about whether a service is listening.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Window scan results flip between runs</p>
+          <p class="reality"><strong>Likely cause:</strong> the target's TCP stack normalizes its window size and doesn't expose the open/closed quirk this scan depends on. Treat results from this scan as unreliable on modern targets and confirm separately.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Idle scan reports almost everything as "filtered"</p>
+          <p class="reality"><strong>Likely cause:</strong> the chosen zombie host's IP ID isn't incrementing predictably (common on modern OSes that randomize it). The scan isn't measuring the target at all — it's failing at the zombie step. Pick a different zombie candidate.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Host appears down with default discovery, but you know it's up</p>
+          <p class="reality"><strong>Likely cause:</strong> ICMP echo is blocked at the edge while other default probes (443/80) are also filtered or the relevant services aren't listening on those exact ports. Try combining multiple <code>-P*</code> probe types before reaching for <code>-Pn</code>.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Same scan, same target, different results on consecutive runs</p>
+          <p class="reality"><strong>Likely cause:</strong> a load balancer or NAT pool routing you to different backend hosts each time, or — less commonly — an inline security appliance deliberately injecting spoofed RSTs to mislead scanners. Both are worth ruling out before assuming the service itself is flapping.</p>
+        </div>
+        <div class="def-item">
+          <p class="symptom">Version detection (<code>-sV</code>) names a service that seems wrong</p>
+          <p class="reality"><strong>Likely cause:</strong> service running on a non-standard port with a banner that doesn't match Nmap's probe database closely, or a proxy/honeypot in front of the real service. Confirm manually with <code>nc</code> or <code>openssl s_client</code> before trusting the label.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHEAT SHEET -->
+    <section id="cheatsheet">
+      <div class="eyebrow">06 — Reference</div>
+      <h2>Quick reference commands</h2>
+      <p class="section-intro">Annotated, not just copy-pasted — the comment under each one is the part that actually matters.</p>
+
+      <div class="cmd">
+<span class="line">nmap -sS -sV -O -T4 --reason -p- 10.0.0.5</span>
+<span class="comment">Full TCP sweep with service/OS fingerprinting. <code>--reason</code> shows exactly which packet (or its absence) produced each verdict — turn it on by default, not just when something looks wrong.</span>
+      </div>
+      <div class="cmd">
+<span class="line">nmap -sU --top-ports 50 -sV --reason 10.0.0.5</span>
+<span class="comment">Scoped UDP scan. Full-range UDP scans are rarely worth the time given the rate-limiting problem above — narrow the port list and let -sV help disambiguate open|filtered results.</span>
+      </div>
+      <div class="cmd">
+<span class="line">nmap -sn -PR 192.168.1.0/24</span>
+<span class="comment">LAN host sweep via ARP only. No ICMP involved at all — this is the fast, reliable option on a local segment, not -PE.</span>
+      </div>
+      <div class="cmd">
+<span class="line">nmap -Pn -sS -p443 10.0.0.5</span>
+<span class="comment">Skips host discovery entirely. Use only after separately confirming the host is actually up — -Pn against a genuinely dead host just wastes time scanning nothing.</span>
+      </div>
+      <div class="cmd">
+<span class="line">nmap -sA -p- 10.0.0.5</span>
+<span class="comment">Firewall rule mapping, not service discovery. Read the output as filtered/unfiltered, never as open/closed.</span>
+      </div>
+      <div class="cmd">
+<span class="line">nmap --packet-trace -sS -p80,443 10.0.0.5</span>
+<span class="comment">Ground truth. Shows every packet sent and received — the fastest way to confirm whether a verdict came from a real RST/SYN-ACK or from Nmap's own ambiguity handling.</span>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <p>Reference material for reading Nmap output more carefully. Only scan systems and networks you own or have explicit authorization to test.</p>
+</footer>
+
+<script>
+(function(){
+  var row = document.getElementById('dotsRow');
+  var N = 64;
+  var states = [];
+  var weights = [
+    {s:'closed', w:0.46},
+    {s:'filtered', w:0.24},
+    {s:'open', w:0.18},
+    {s:'ambiguous', w:0.12}
+  ];
+  function pick(){
+    var r = Math.random(), acc = 0;
+    for(var i=0;i<weights.length;i++){
+      acc += weights[i].w;
+      if(r <= acc) return weights[i].s;
+    }
+    return 'closed';
+  }
+  for(var i=0;i<N;i++){
+    states.push(pick());
+    var d = document.createElement('div');
+    d.className = 'dot';
+    d.dataset.state = states[i];
+    row.appendChild(d);
+  }
+  var dots = row.children;
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if(reduced){
+    for(var i=0;i<dots.length;i++){
+      dots[i].classList.add('active', states[i]);
+    }
+    return;
+  }
+
+  var idx = 0;
+  var trail = 6;
+  setInterval(function(){
+    for(var k=0;k<dots.length;k++){
+      var dist = (idx - k + N) % N;
+      if(dist < trail){
+        dots[k].className = 'dot active ' + states[k];
+      } else {
+        dots[k].className = 'dot';
+      }
+    }
+    idx = (idx + 1) % N;
+  }, 85);
+})();
+</script>
+
+</body>
+</html>
